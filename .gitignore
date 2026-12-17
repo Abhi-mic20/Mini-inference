@@ -1,0 +1,8 @@
+.venv/
+venv/
+.venv-vllm/
+__pycache__/
+*.pyc
+
+# Markdown notes stay local
+*.md
