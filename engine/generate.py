@@ -2,13 +2,15 @@ import time
 
 import torch
 from transformers import AutoModelForCausalLM,AutoTokenizer
+from sampler import sample
+
 
 
 MODEL_NAME = "Qwen/Qwen3-0.6B"
 DEVICE = "cuda"
 
 @torch.inference_mode()
-def generate(model,input_ids,eos_id,max_new_tokens=500):
+def generate(model,input_ids,eos_id,max_new_tokens=256,temperature=0.0,top_p=1.0):
     prompt_len=input_ids.shape[1]
     step_times=[]
 
@@ -19,7 +21,7 @@ def generate(model,input_ids,eos_id,max_new_tokens=500):
 
         next_logits=logits[:,-1,:]
 
-        next_id=next_logits.argmax(dim=1,keepdim=True)
+        next_id=sample(next_logits,temperature,top_p)
 
         input_ids=torch.cat([input_ids,next_id],dim=1)
 
@@ -54,11 +56,11 @@ def main():
     print("--- what the model sees ---")
     print(tokenizer.decode(input_ids[0]))
 
-    generate(model, input_ids, tokenizer.eos_token_id, max_new_tokens=3)
+    generate(model, input_ids, tokenizer.eos_token_id, max_new_tokens=3,temperature=0.7,top_p=0.8)
 
 
     torch.cuda.reset_peak_memory_stats()
-    output_ids, step_times = generate(model, input_ids, tokenizer.eos_token_id)
+    output_ids, step_times = generate(model, input_ids, tokenizer.eos_token_id,temperature=0.7,top_p=0.8)
 
     print("--- output ---")
     print(tokenizer.decode(output_ids[0], skip_special_tokens=True))
@@ -71,10 +73,10 @@ def main():
     print(f"first/last step: {step_times[0] * 1000:.1f} / {step_times[-1] * 1000:.1f} ms")
     print(f"peak GPU mem  : {torch.cuda.max_memory_allocated() / 1e9:.2f} GB")
 
-    # Correctness check against Hugging Face's own greedy decode.
-    reference = model.generate(input_ids, do_sample=False, max_new_tokens=500)
+    reference = model.generate(input_ids, do_sample=False, max_new_tokens=256)
     reference = reference[:, input_ids.shape[1]:]
     print(f"matches HF    : {torch.equal(output_ids, reference)}")
+    
     n = min(output_ids.shape[1], reference.shape[1])
     mismatch = (output_ids[0, :n] != reference[0, :n]).nonzero()
     print("lengths       :", output_ids.shape[1], reference.shape[1])
