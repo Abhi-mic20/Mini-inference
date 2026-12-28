@@ -60,7 +60,7 @@ def main():
 
 
     torch.cuda.reset_peak_memory_stats()
-    output_ids, step_times = generate(model, input_ids, tokenizer.eos_token_id,temperature=0.7,top_p=0.8)
+    output_ids, step_times = generate(model, input_ids, tokenizer.eos_token_id,temperature=0.0,top_p=0.8)
 
     print("--- output ---")
     print(tokenizer.decode(output_ids[0], skip_special_tokens=True))
