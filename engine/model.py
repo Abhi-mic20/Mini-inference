@@ -59,10 +59,10 @@ class RotaryEmbedding(nn.Module):
     def forward(self,positions,dtype):
          """positions: [seq] or [batch, seq] (ints). Returns cos, sin: [..., seq, head_dim]."""
 
-         "angles must be float32 as bf16 cant represent integrs above 256"
+         #angles must be float32 as bf16 cant represent integrs above 256"
 
          angles=positions.float()[...,None]*self.inv_freq
-         angles=torch.cat([angles,angles],dim=1)
+         angles=torch.cat([angles,angles],dim=-1)
 
          return angles.cos().to(dtype),angles.sin().to(dtype)
 
