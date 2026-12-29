@@ -172,6 +172,37 @@ class DecoderLayer(nn.Module):
           x=x+self.mlp(self.post_attention_layernorm(x))
           return x
           
+class Qwen3(nn.Module):
+     "qwen causal lm embedding-28 decoder layer"
 
+     def __init__(self, cfg):
+          super().__init__()
+          self.embed_tokens=nn.Embedding(cfg.vocab_size,cfg.hidden_size)
+          self.layers=nn.ModuleList([DecoderLayer(cfg) for _ in range(cfg.num_hidden_layers)])
+          self.norm=RMSNorm(cfg.hidden_size,cfg.rms_norm_eps)
+          self.rotary_emb=RotaryEmbedding(cfg.head_dim,cfg.rope_parameters['rope_theta'])
+
+
+     def forward(self,input_ids,positions):
+          x=self.embed_tokens(input_ids)
+          cos,sin=self.rotary_emb(positions,x.dtype)
+          for layer in self.layers:
+               x=layer(x,cos,sin)
+          x=self.norm(x)
+          #tied lmhead:score each vocab token by its dot product with the hidden state
+          # reusing the embedding matrix
+          return x * self.embed_tokens.weight.T
+
+
+def load_hf_weights(model,hf_state_dict):
+     """copy hf weights into model.HF keys look exactly like mine except the model
+     prefix.lm head is tied so its skipped"""
+
+     state={
+          k.removeprefix("model."):v
+          for k,v in hf_state_dict.items()
+          if k!= "lm_head.weight"
+     } 
+     model.load_state_dict(state)
      
 

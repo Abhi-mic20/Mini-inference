@@ -2,10 +2,8 @@
 import torch
 from transformers import AutoModelForCausalLM
 
-from engine.model import RMSNorm, MLP
-from engine.model import RMSNorm, MLP, RotaryEmbedding, apply_rope
 from transformers.models.qwen3.modeling_qwen3 import apply_rotary_pos_emb
-from engine.model import RMSNorm, MLP, RotaryEmbedding, apply_rope, Attention,DecoderLayer
+from engine.model import RMSNorm, MLP,DecoderLayer, RotaryEmbedding, apply_rope, Attention,Qwen3,load_hf_weights
 
 torch.manual_seed(0)
 hf = AutoModelForCausalLM.from_pretrained("Qwen/Qwen3-0.6B", dtype=torch.float32).eval()
@@ -100,9 +98,27 @@ def test_attention():
     # which sums in a different order than my manual matmuls.
     check("attention", mine(captured["x"], cos, sin), captured["out"], atol=1e-4)
 
+@torch.inference_mode()
+def test_full_model():
+    seq_len = 12
+    ids = torch.randint(0, 1000, (1, seq_len))
+
+    mine = Qwen3(cfg).eval()
+    load_hf_weights(mine, hf.state_dict())
+
+    my_logits = mine(ids, torch.arange(seq_len))
+    hf_logits = hf(ids).logits
+
+    # After 28 layers, small float32 differences add up, so the tolerance is looser.
+    check("logits", my_logits, hf_logits, atol=1e-3)
+    same = torch.equal(my_logits.argmax(-1), hf_logits.argmax(-1))
+    print(f"{'OK  ' if same else 'FAIL'} argmax       same top token at every position: {same}")
+
+
 if __name__ == "__main__":
     test_rmsnorm()
     test_mlp()
     test_rope()
     test_attention()
     test_layer()
+    test_full_model()
