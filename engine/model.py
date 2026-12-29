@@ -191,7 +191,7 @@ class Qwen3(nn.Module):
           x=self.norm(x)
           #tied lmhead:score each vocab token by its dot product with the hidden state
           # reusing the embedding matrix
-          return x * self.embed_tokens.weight.T
+          return x @ self.embed_tokens.weight.T
 
 
 def load_hf_weights(model,hf_state_dict):
