@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from engine.kv_cache import KVCache
 
 
 class RMSNorm(nn.Module):
@@ -100,7 +101,7 @@ class Attention(nn.Module):
           self.q_norm=RMSNorm(head_dim,eps)
           self.k_norm=RMSNorm(head_dim,eps)
 
-     def forward(self,x,cos,sin):
+     def forward(self,x,cos,sin,cache=None,layer_idx=None):
           batch,seq_len, _ =x.shape
 
           #project and split into heads  [batch,seq,heads,headdim]
@@ -119,9 +120,11 @@ class Attention(nn.Module):
           q=apply_rope(q,cos,sin)
           k=apply_rope(k,cos,sin)
 
-          #space for kv cache(store k and v after rope but before the repeat so
-          #cache holds 8 heads not 16)
-
+          #kv cache :store the steps K/V(after rope,before gqa),and 
+          #get back k/v for all tokens so far.Inprefill all tokens are prompt
+          #in decode,its every cachedtoken pls new one
+          if cache is not None:
+               k,v=cache.update(layer_idx,k,v)
 
           #GQA:each kv head serves 2 q head
           n_rep=self.num_heads//self.num_kv_heads
@@ -167,8 +170,8 @@ class DecoderLayer(nn.Module):
 
           self.mlp=MLP(cfg.hidden_size,cfg.intermediate_size)
 
-     def forward(self,x,cos,sin):
-          x=x+ self.self_attn(self.input_layernorm(x),cos,sin)
+     def forward(self,x,cos,sin,cache=None,layer_idx=None):
+          x=x+ self.self_attn(self.input_layernorm(x),cos,sin,cache,layer_idx)
           x=x+self.mlp(self.post_attention_layernorm(x))
           return x
           
@@ -181,17 +184,32 @@ class Qwen3(nn.Module):
           self.layers=nn.ModuleList([DecoderLayer(cfg) for _ in range(cfg.num_hidden_layers)])
           self.norm=RMSNorm(cfg.hidden_size,cfg.rms_norm_eps)
           self.rotary_emb=RotaryEmbedding(cfg.head_dim,cfg.rope_parameters['rope_theta'])
+          self.cfg=cfg
 
-
-     def forward(self,input_ids,positions):
+     def forward(self,input_ids,positions,cache=None):
+          """
+          input ids:[batch,seq],positions:[seq].
+          with a cache,input_id holds only new token(
+          the whole prompt in prefill and one token in decode)
+          """
           x=self.embed_tokens(input_ids)
           cos,sin=self.rotary_emb(positions,x.dtype)
-          for layer in self.layers:
-               x=layer(x,cos,sin)
+          for i,layer in enumerate(self.layers):
+               x=layer(x,cos,sin,cache,i)
+          if cache is not None:
+               cache.advance(input_ids.shape[1])
+               #after all layers wrote same slot
           x=self.norm(x)
           #tied lmhead:score each vocab token by its dot product with the hidden state
           # reusing the embedding matrix
           return x @ self.embed_tokens.weight.T
+
+     def new_cache(self,max_tokens,batch=1):
+          """a kv cache sized for this model with models dtype and device"""
+          p=next(self.parameters())
+          return KVCache(self.cfg.num_hidden_layers,self.cfg
+                         .num_key_value_heads,self.cfg.head_dim,max_tokens,batch
+                         ,p.dtype,p.device)
 
 
 def load_hf_weights(model,hf_state_dict):
